@@ -1,0 +1,114 @@
+;
+; LAY-004-01 - RP2040-based replacement board for beatmania DJ MAIN turntable subboard
+; Copyright (C) 2025 Lay31415
+;
+; This program is free software: you can redistribute it and/or modify
+; it under the terms of the GNU General Public License as published by
+; the Free Software Foundation, either version 3 of the License, or
+; (at your option) any later version.
+;
+; This program is distributed in the hope that it will be useful,
+; but WITHOUT ANY WARRANTY; without even the implied warranty of
+; MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+; GNU General Public License for more details.
+;
+; You should have received a copy of the GNU General Public License
+; along with this program.  If not, see <https://www.gnu.org/licenses/>.
+;
+
+;
+; SPI Mode3 (CPOL=1, CPHA=1) Slave implementation for RP2040 PIO
+; CORRECT Mode3 timing: Setup on falling edge, Sample on rising edge
+; Using consecutive pins: CS=GPIO18, SCK=GPIO19
+;
+
+.program spi_slave_mode3
+
+; SPI Mode3: CPOL=1 (idle high), CPHA=1 (sample on 2nd edge = rising edge)
+
+.wrap_target
+public entry_point:
+    wait 0 gpio 17              ; Wait for CS to go low
+    
+    ; First 8-bit transaction (Address byte + Dummy 0xFE)
+    pull block                  ; Get transmit data (0xFE) from TX FIFO
+    set x, 7                    ; Set bit counter for 8 bits
+    
+first_byte_loop:
+    wait 0 gpio 18              ; Wait for SCK falling edge (setup time)
+    out pins, 1                 ; Output MISO bit (setup data)
+    wait 1 gpio 18              ; Wait for SCK rising edge (sample time)
+    in pins, 1                  ; Sample MOSI bit (address data)
+    jmp x-- first_byte_loop     ; Repeat for 8 bits
+    
+    push noblock                  ; Send received address byte to RX FIFO (triggers interrupt)
+    
+    ; Second 8-bit transaction (Dummy 0xFF + Response data)
+    set x, 7                    ; Set bit counter for second byte
+    pull block                  ; Get response data from TX FIFO
+    
+second_byte_loop:
+    wait 0 gpio 18              ; Wait for SCK falling edge (setup time)
+    out pins, 1                 ; Output response bit (setup data)
+    wait 1 gpio 18              ; Wait for SCK rising edge (sample time)
+    in pins, 1                  ; Sample MOSI bit (dummy 0xFF)
+    jmp x-- second_byte_loop    ; Repeat for 8 bits
+    
+    push block                  ; Send dummy data to RX FIFO (clear ISR)
+    
+    ; Check if CS is still active for continuous transactions
+    wait 1 gpio 17              ; If CS high, restart
+.wrap
+
+% c-sdk {
+static inline void spi_slave_mode3_program_init(PIO pio, uint sm, uint offset, uint miso_pin, uint mosi_pin, uint sck_pin, uint cs_pin) {
+    pio_sm_config c = spi_slave_mode3_program_get_default_config(offset);
+    
+    // Set pin directions and functions
+    pio_gpio_init(pio, miso_pin);
+    pio_gpio_init(pio, mosi_pin);
+    pio_gpio_init(pio, sck_pin);
+    pio_gpio_init(pio, cs_pin);
+    
+    pio_sm_set_consecutive_pindirs(pio, sm, miso_pin, 1, true);   // MISO = output
+    pio_sm_set_consecutive_pindirs(pio, sm, mosi_pin, 1, false);  // MOSI = input
+    pio_sm_set_consecutive_pindirs(pio, sm, sck_pin, 1, false);   // SCK = input
+    pio_sm_set_consecutive_pindirs(pio, sm, cs_pin, 1, false);    // CS = input
+    
+    // Configure pin mappings for consecutive pins
+    sm_config_set_in_pins(&c, mosi_pin);       // MOSI input
+    sm_config_set_out_pins(&c, miso_pin, 1);   // MISO output
+    
+    // Configure shift registers (MSB first, 8-bit auto-push/pull)
+    sm_config_set_in_shift(&c, false, false, 8);     // MSB first, manualpush at 8 bits
+    sm_config_set_out_shift(&c, false, false, 8);    // MSB first, manualpull at 8 bits
+    
+    gpio_pull_up(cs_pin);    // CS pull-up (active low)
+    gpio_pull_up(sck_pin);   // SCK pull-up (idles high in Mode 3)
+    gpio_pull_up(mosi_pin);  // MOSI pull-up
+    
+    // Set clock divider - PIO should run much faster than SPI clock
+    float div = 1.0f;  // Run at full system clock speed for best timing precision
+    sm_config_set_clkdiv(&c, div);
+    
+    // Initialize and start the state machine
+    pio_sm_init(pio, sm, offset, &c);
+    pio_sm_set_enabled(pio, sm, true);
+}
+
+static inline void spi_slave_put_byte(PIO pio, uint sm, uint data) {
+    pio_sm_put_blocking(pio, sm, data);
+}
+
+static inline uint8_t spi_slave_get_byte(PIO pio, uint sm) {
+    return (uint8_t)pio_sm_get_blocking(pio, sm);
+}
+
+static inline bool spi_slave_rx_fifo_empty(PIO pio, uint sm) {
+    return pio_sm_is_rx_fifo_empty(pio, sm);
+}
+
+static inline bool spi_slave_tx_fifo_full(PIO pio, uint sm) {
+    return pio_sm_is_tx_fifo_full(pio, sm);
+}
+%}

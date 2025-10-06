@@ -1,0 +1,25 @@
+LAY-004-01 - RP2040-based SPI slave device with rotary encoder
+Copyright (C) 2025 Lay31415
+
+This software is licensed under the GNU General Public License v3.0 (GPLv3).
+See the LICENSE file for the full license text.
+
+================================================================================
+
+THIRD-PARTY SOFTWARE
+
+This project uses the following third-party software components:
+
+1. Raspberry Pi Pico SDK
+   License: BSD 3-Clause License
+   Source: https://github.com/raspberrypi/pico-sdk
+
+   The Pico SDK is used for hardware abstraction and peripheral control
+   on the RP2040 microcontroller. The BSD 3-Clause License is compatible
+   with GPLv3, and the Pico SDK retains its original BSD license.
+
+================================================================================
+
+For questions regarding licensing, please refer to:
+- GPLv3 License: https://www.gnu.org/licenses/gpl-3.0.html
+- BSD 3-Clause License: https://opensource.org/licenses/BSD-3-Clause
